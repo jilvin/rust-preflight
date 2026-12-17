@@ -1,0 +1,112 @@
+name: Self-Test
+
+# Tests .pre-commit-hooks.yaml, lefthook-rust.yml, and rust-ci.yml against
+# tests/fixture-crate/ using the local (same-repo) checkout.
+# What this does NOT test: whether an external repo can fetch/call them remotely
+# (e.g. `uses: jilvin/rust-preflight/.github/workflows/rust-ci.yml@<ref>`,
+# lefthook `remotes:`, or pre-commit `repo:` — which depend on this repo being
+# public and the tag/branch existing). That is verified in
+# jilvin/rust-preflight-e2e via the `trigger-e2e` job on pushes to `main`.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  validate-and-smoke-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pre-commit and lefthook
+        run: |
+          pip install --no-cache-dir pre-commit
+          npm install -g lefthook
+
+      - name: Validate .pre-commit-hooks.yaml manifest
+        run: pre-commit validate-manifest .pre-commit-hooks.yaml
+
+      - name: Validate YAML files
+        run: |
+          python -c "
+          import yaml
+          for path in [
+              '.pre-commit-hooks.yaml',
+              'lefthook-rust.yml',
+              '.github/workflows/rust-ci.yml',
+              '.github/workflows/self-test.yml',
+          ]:
+              with open(path, 'r', encoding='utf-8') as f:
+                  yaml.safe_load(f)
+              print(f'OK: {path}')
+          "
+
+      - name: Prepare fixture Rust crate
+        run: |
+          rm -rf /tmp/fixture-crate
+          cp -r tests/fixture-crate /tmp/fixture-crate
+          rm -rf /tmp/fixture-crate/target
+          cd /tmp/fixture-crate
+          git init
+          git config user.name "ci-bot"
+          git config user.email "ci-bot@example.com"
+          git add -A
+          git commit -m "chore: init fixture crate"
+
+      - name: Smoke-test pre-commit hooks against fixture crate
+        run: |
+          cd /tmp/fixture-crate
+          for hook in cargo-check cargo-fmt cargo-clippy cargo-deny; do
+            pre-commit try-repo "$GITHUB_WORKSPACE" "$hook" --all-files
+          done
+          for hook in cargo-test cargo-test-doc; do
+            pre-commit try-repo "$GITHUB_WORKSPACE" "$hook" --hook-stage pre-push --all-files
+          done
+
+      - name: Smoke-test lefthook-rust.yml against fixture crate
+        run: |
+          cd /tmp/fixture-crate
+          cat <<EOF > lefthook.yml
+          extends:
+            - $GITHUB_WORKSPACE/lefthook-rust.yml
+          EOF
+          lefthook run pre-commit --all-files
+          lefthook run pre-push --all-files
+
+  test-rust-ci:
+    uses: ./.github/workflows/rust-ci.yml
+    with:
+      working-directory: tests/fixture-crate
+
+  trigger-e2e:
+    needs: [validate-and-smoke-test, test-rust-ci]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger cross-repo E2E workflow
+        env:
+          GH_TOKEN: ${{ secrets.E2E_DISPATCH_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "Error: E2E_DISPATCH_TOKEN secret is not set." >&2
+            exit 1
+          fi
+          gh workflow run e2e.yml --repo jilvin/rust-preflight-e2e

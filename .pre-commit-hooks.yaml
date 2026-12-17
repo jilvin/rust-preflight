@@ -1,0 +1,53 @@
+- id: cargo-check
+  name: cargo check (workspace, all targets)
+  description: Type-check workspace, all targets, and all features
+  entry: cargo check --workspace --all-targets --all-features
+  language: system
+  types: [rust]
+  stages: [pre-commit]
+  pass_filenames: false
+
+- id: cargo-fmt
+  name: cargo fmt (check)
+  description: Check Rust code formatting with rustfmt
+  entry: cargo fmt --all -- --check
+  language: system
+  types: [rust]
+  stages: [pre-commit]
+  pass_filenames: false
+
+- id: cargo-clippy
+  name: cargo clippy (deny warnings)
+  description: Lint workspace, all targets, and all features with Clippy
+  entry: cargo clippy --workspace --all-targets --all-features -- -D warnings
+  language: system
+  types: [rust]
+  stages: [pre-commit]
+  pass_filenames: false
+
+- id: cargo-deny
+  name: cargo deny check
+  description: Check dependency advisories, licenses, bans, and sources
+  entry: cargo deny check
+  language: system
+  types: [rust]
+  stages: [pre-commit]
+  pass_filenames: false
+
+- id: cargo-test
+  name: cargo test (binaries & integration tests)
+  description: Run unit, binary, and integration tests
+  entry: cargo test --workspace --all-targets --all-features
+  language: system
+  stages: [pre-push]
+  pass_filenames: false
+  fail_fast: true
+
+- id: cargo-test-doc
+  name: cargo test (doctests)
+  description: Run documentation tests across the workspace
+  entry: cargo test --doc --workspace --all-features
+  language: system
+  stages: [pre-push]
+  pass_filenames: false
+  fail_fast: true

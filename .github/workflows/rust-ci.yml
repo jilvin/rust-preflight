@@ -1,0 +1,72 @@
+name: Reusable Rust CI
+
+on:
+  workflow_call:
+    inputs:
+      run-deny:
+        description: "Run EmbarkStudios/cargo-deny-action"
+        required: false
+        type: boolean
+        default: true
+      deny-warnings:
+        description: "Set RUSTFLAGS=-D warnings"
+        required: false
+        type: boolean
+        default: true
+      working-directory:
+        description: "Working directory containing Cargo.toml"
+        required: false
+        type: string
+        default: "."
+
+jobs:
+  check-build-and-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    env:
+      CARGO_TERM_COLOR: always
+      RUSTFLAGS: ${{ inputs.deny-warnings && '-D warnings' || '' }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ inputs.working-directory }}
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Check compilation (workspace, all targets, all features)
+        run: cargo check --workspace --all-targets --all-features --verbose
+
+      - name: Lint (deny warnings, all targets and all features)
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+      - name: Run all tests (Debug mode)
+        run: cargo test --workspace --all-targets --all-features -- --nocapture
+
+      - name: Run doctests (Debug mode)
+        run: cargo test --doc --workspace --all-features -- --nocapture
+
+      - name: Run all tests (Release mode)
+        run: cargo test --workspace --all-targets --all-features --release -- --nocapture
+
+      - name: Run doctests (Release mode)
+        run: cargo test --doc --workspace --all-features --release -- --nocapture
+
+  cargo-deny:
+    if: inputs.run-deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: ${{ inputs.working-directory }}/Cargo.toml
